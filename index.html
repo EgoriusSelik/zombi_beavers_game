@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Болото бобров-зомби</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { min-height: 100vh; display: flex; align-items: center; justify-content: center; background:#10170f; font-family: Arial, sans-serif; color:white; overflow:hidden; }
+    #gameWrap { position:relative; width:960px; height:640px; border:4px solid #263b22; border-radius:16px; overflow:hidden; box-shadow:0 0 40px rgba(0,0,0,.8); background:#18351f; }
+    canvas { display:block; width:100%; height:100%; cursor:crosshair; background:#18351f; }
+    #ui,#hint,#playerStats { position:absolute; padding:10px 14px; border-radius:12px; background:rgba(5,12,7,.72); z-index:3; user-select:none; }
+    #ui,#hint { top:14px; }
+    #ui { left:16px; font-size:18px; line-height:1.5; }
+    #hint { right:16px; font-size:14px; line-height:1.45; color:#d7e8cf; text-align:right; }
+    #playerStats { right:16px; bottom:16px; min-width:245px; font-size:14px; line-height:1.45; color:#d7e8cf; text-align:left; }
+    #playerStats h3 { margin-bottom:6px; font-size:16px; color:#fff2a8; }
+    #upgradeScreen,#gameOver,#levelComplete { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; gap:18px; background:rgba(0,0,0,.72); text-align:center; user-select:none; z-index:5; }
+    #gameOver h1,#upgradeScreen h1,#levelComplete h1 { font-size:42px; color:#e9ffb8; text-shadow:0 4px 0 #14210e; }
+    #gameOver p,#upgradeScreen p,#levelComplete p { font-size:20px; color:#e2e2e2; }
+    #upgradeCards { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; width:min(860px, calc(100% - 48px)); }
+    .upgradeCard { min-height:190px; border:2px solid #8dbb56; border-radius:18px; padding:18px; background:linear-gradient(180deg, rgba(42,69,33,.95), rgba(18,35,18,.95)); color:#f3ffe8; cursor:pointer; box-shadow:0 8px 0 #263b22; text-align:left; }
+    .upgradeCard.weapon { border-color:#f2c94c; background:linear-gradient(180deg, rgba(93,63,28,.97), rgba(47,30,16,.97)); box-shadow:0 8px 0 #6e4b17; }
+    .upgradeCard.weaponMod { border-color:#f2c94c; background:linear-gradient(180deg, rgba(93,63,28,.97), rgba(47,30,16,.97)); box-shadow:0 8px 0 #6e4b17; }
+    .upgradeCard.stat { border-color:#8dbb56; }
+    .upgradeCard:hover { transform:translateY(-4px); filter:brightness(1.15); }
+    .upgradeCard h2 { font-size:22px; margin-bottom:10px; color:#fff2a8; }
+    .upgradeCard p { font-size:16px !important; line-height:1.45; color:#dfeeda !important; }
+    .upgradeBadge { display:inline-block; margin-bottom:10px; padding:4px 9px; border-radius:999px; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+    .upgradeCard.weapon .upgradeBadge { background:#f2c94c; color:#241709; }
+    .upgradeCard.weaponMod .upgradeBadge { background:#f2c94c; color:#241709; }
+    .upgradeCard.stat .upgradeBadge { background:#8dbb56; color:#0e170b; }
+    button { border:0; border-radius:12px; padding:12px 22px; background:#7ca83b; color:#0e170b; font-weight:700; font-size:18px; cursor:pointer; box-shadow:0 5px 0 #3d591c; }
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <canvas id="game" width="960" height="640" tabindex="0"></canvas>
+    <div id="ui">
+      <div>Здоровье: <span id="hp">100</span>/<span id="maxHp">100</span></div>
+      <div>Очки: <span id="score">0</span></div>
+      <div>Уровень: <span id="level">1</span></div>
+      <div>Волна: <span id="wave">1</span>/<span id="wavesInLevel">10</span></div>
+      <div>Враги волны: <span id="waveEnemies">0</span></div>
+      <div>Оружие: <span id="weapon">Ружье</span></div>
+    </div>
+    <div id="hint">WASD / стрелки — движение<br>ЛКМ — стрелять<br>R — рестарт<br>В начале уровня — выбор оружия<br>Каждые 500 очков — апгрейд оружия</div>
+    <div id="playerStats"><h3>Параметры игрока</h3><div id="playerStatsContent"></div></div>
+    <div id="upgradeScreen"><h1>Выбери прокачку</h1><p>Болото становится опаснее. Нужна новая сила.</p><div id="upgradeCards"></div></div>
+    <div id="levelComplete"><h1>Уровень пройден</h1><p id="levelCompleteText">Ты зачистил болото от этой волны заражения.</p><button id="nextLevelBtn">Начать следующий уровень</button></div>
+    <div id="gameOver"><h1>Болото тебя поглотило</h1><p>Бобры-зомби добрались до охотника.</p><p>Итог: <span id="finalScore">0</span> очков</p><button id="restartBtn">Играть снова</button></div>
+  </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const hpEl = document.getElementById('hp'), maxHpEl = document.getElementById('maxHp'), scoreEl = document.getElementById('score'), levelEl = document.getElementById('level'), waveEl = document.getElementById('wave'), wavesInLevelEl = document.getElementById('wavesInLevel'), waveEnemiesEl = document.getElementById('waveEnemies'), weaponEl = document.getElementById('weapon');
+const gameOverEl = document.getElementById('gameOver'), finalScoreEl = document.getElementById('finalScore'), restartBtn = document.getElementById('restartBtn');
+const upgradeScreen = document.getElementById('upgradeScreen'), upgradeCards = document.getElementById('upgradeCards');
+const levelCompleteEl = document.getElementById('levelComplete'), levelCompleteText = document.getElementById('levelCompleteText'), nextLevelBtn = document.getElementById('nextLevelBtn');
+const playerStatsContent = document.getElementById('playerStatsContent');
+
+const cheremshaImg = new Image();
+let cheremshaImgReady = false;
+let cheremshaImgFailed = false;
+
+cheremshaImg.crossOrigin = 'anonymous';
+
+cheremshaImg.onload = () => {
+  cheremshaImgReady = true;
+};
+
+cheremshaImg.onerror = () => {
+  cheremshaImgFailed = true;
+};
+
+cheremshaImg.src = 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRJsRSVOzZBU5bR_KOdWc-kzbfY35WCGYcWsw&s';
+const keys = new Set();
+const keyCodes = new Set();
+const mouse = { x: W/2, y: H/2, down:false };
+let player, bullets, enemies, particles, swampDetails, score, level, wave, wavesInLevel, enemiesToSpawnThisWave, enemiesSpawnedThisWave, spawnTimer, spawnDelay, gameOver, pausedForUpgrade, lastTime, nextUpgradeScore, bossSpawnedThisCycle, bossDefeated, selectedWeaponThisLevel, weaponUpgradeLevels, levelCompletePending;
+let animationFrameId = null;
+
+const weaponNames = { rifle:'Ружье', shotgun:'Дробовик', double:'Двухстволка', acid:'Болотная кислота' };
+
+// Настройки уровней. Первый уровень длится 10 волн, второй и следующие — 15 волн.
+const levelWaveCounts = [10, 15];
+
+function getWavesInLevel(levelNumber) {
+  return levelWaveCounts[levelNumber - 1] || 15;
+}
+
+function getEnemiesForWave(levelNumber, waveNumber) {
+  // На каждой следующей волне врагов становится больше.
+  // На следующих уровнях стартовое количество тоже немного выше.
+  return 7 + levelNumber * 3 + waveNumber * 3;
+}
+
+function getSpawnDelayForWave(levelNumber, waveNumber) {
+  // Чем дальше уровень и волна, тем быстрее появляются враги, но не чаще нижнего лимита.
+  return Math.max(0.42, 1.25 - levelNumber * 0.08 - waveNumber * 0.045);
+}
+
+function startLevel(levelNumber) {
+  level = levelNumber;
+  wavesInLevel = getWavesInLevel(level);
+  selectedWeaponThisLevel = false;
+  startWave(1);
+  showWeaponSelection();
+}
+
+function startWave(waveNumber) {
+  wave = waveNumber;
+  enemiesToSpawnThisWave = getEnemiesForWave(level, wave);
+  enemiesSpawnedThisWave = 0;
+  spawnDelay = getSpawnDelayForWave(level, wave);
+  spawnTimer = 0;
+}
+
+function goToNextWaveOrLevel() {
+  if(wave < wavesInLevel) {
+    startWave(wave + 1);
+  } else {
+    showLevelComplete();
+  }
+}
+
+function showLevelComplete() {
+  pausedForUpgrade = true;
+  levelCompleteText.textContent = `Уровень ${level} завершен. Пройдено волн: ${wavesInLevel}. Можно переходить дальше.`;
+  levelCompleteEl.style.display = 'flex';
+}
+
+function beginNextLevel() {
+  levelCompleteEl.style.display = 'none';
+  pausedForUpgrade = false;
+  startLevel(level + 1);
+  lastTime = performance.now();
+  updateUi();
+}
+
+// В начале каждого уровня игрок выбирает оружие. Карточки выбора оружия выделяются золотым цветом.
+const weaponChoices = [
+  { id:'rifle', category:'weapon', title:'Ружье', desc:'Базовое надежное оружие: один быстрый точный выстрел.', apply:()=>{ player.weapon='rifle'; player.shootDelay=.16; } },
+  { id:'shotgun', category:'weapon', title:'Болотный дробовик', desc:'Стреляет широким веером из дробинок. Хорош против толпы рядом с игроком.', apply:()=>{ player.weapon='shotgun'; player.shootDelay=.34; } },
+  { id:'double', category:'weapon', title:'Двухстволка', desc:'Выпускает два мощных снаряда почти одновременно. Хороша против плотных целей.', apply:()=>{ player.weapon='double'; player.shootDelay=.24; } },
+  { id:'acid', category:'weapon', title:'Болотная кислота', desc:'Медленная кислая пуля пробивает врагов и живет дольше обычной.', apply:()=>{ player.weapon='acid'; player.shootDelay=.28; } }
+];
+
+// Для каждого оружия есть 4 уникальных улучшения. Они открываются после выбора оружия на уровне.
+const weaponUpgradeChains = {
+  rifle: [
+    { title:'Ружье: крупный калибр', desc:'Пули ружья становятся на 25% больше.', apply:()=> player.weaponStats.rifle.sizeMult*=1.25 },
+    { title:'Ружье: усиленный порох', desc:'Пули ружья летят на 18% быстрее.', apply:()=> player.weaponStats.rifle.speedMult*=1.18 },
+    { title:'Ружье: сквозной выстрел', desc:'Пули ружья пробивают на 1 врага больше.', apply:()=> player.weaponStats.rifle.pierceBonus+=1 },
+    { title:'Ружье: двойной спуск', desc:'Ружье выпускает дополнительную пулю с небольшим разбросом.', apply:()=> player.weaponStats.rifle.extraBullets+=1 }
+  ],
+  shotgun: [
+    { title:'Дробовик: больше дроби', desc:'Дробовик выпускает на 2 дробинки больше.', apply:()=> player.weaponStats.shotgun.extraBullets+=2 },
+    { title:'Дробовик: тяжелая дробь', desc:'Дробинки становятся на 20% больше.', apply:()=> player.weaponStats.shotgun.sizeMult*=1.20 },
+    { title:'Дробовик: широкий веер', desc:'Угол разлета дроби увеличивается на 25%.', apply:()=> player.weaponStats.shotgun.spreadMult*=1.25 },
+    { title:'Дробовик: плотный заряд', desc:'Урон дробинок увеличивается на 18%.', apply:()=> player.weaponStats.shotgun.damageMult*=1.18 }
+  ],
+  double: [
+    { title:'Двухстволка: длинные стволы', desc:'Снаряды летят на 15% быстрее.', apply:()=> player.weaponStats.double.speedMult*=1.15 },
+    { title:'Двухстволка: широкий залп', desc:'Расстояние между двумя снарядами увеличивается.', apply:()=> player.weaponStats.double.spreadMult*=1.55 },
+    { title:'Двухстволка: тяжелый снаряд', desc:'Снаряды становятся на 25% больше.', apply:()=> player.weaponStats.double.sizeMult*=1.25 },
+    { title:'Двухстволка: тройной залп', desc:'Добавляет третий центральный снаряд.', apply:()=> player.weaponStats.double.extraBullets+=1 }
+  ],
+  acid: [
+    { title:'Кислота: едкая смесь', desc:'Кислая пуля наносит на 20% больше урона.', apply:()=> player.weaponStats.acid.damageMult*=1.20 },
+    { title:'Кислота: крупная капля', desc:'Кислая пуля становится на 25% больше.', apply:()=> player.weaponStats.acid.sizeMult*=1.25 },
+    { title:'Кислота: прожигание', desc:'Кислая пуля пробивает на 2 врага больше.', apply:()=> player.weaponStats.acid.pierceBonus+=2 },
+    { title:'Кислота: стойкая формула', desc:'Кислая пуля живет на 35% дольше.', apply:()=> player.weaponStats.acid.lifeMult*=1.35 }
+  ]
+};
+
+const statUpgradeLevels = {
+  attackSpeed: 0,
+  moveSpeed: 0,
+  maxHp: 0,
+  damage: 0,
+  armor: 0,
+  heal: 0
+};
+
+const statUpgradeChains = {
+  attackSpeed: [
+    { title:'Быстрый палец I', desc:'Скорострельность увеличивается на 18%.', apply:()=> player.shootDelay*=.82 },
+    { title:'Быстрый палец II', desc:'Скорострельность дополнительно увеличивается на 10%.', apply:()=> player.shootDelay*=.90 },
+    { title:'Быстрый палец III', desc:'Скорострельность дополнительно увеличивается на 8%.', apply:()=> player.shootDelay*=.92 }
+  ],
+  moveSpeed: [
+    { title:'Легкие сапоги I', desc:'Скорость передвижения увеличивается на 15%.', apply:()=> player.speed*=1.15 },
+    { title:'Легкие сапоги II', desc:'Скорость передвижения дополнительно увеличивается на 10%.', apply:()=> player.speed*=1.10 },
+    { title:'Легкие сапоги III', desc:'Скорость передвижения дополнительно увеличивается на 8%.', apply:()=> player.speed*=1.08 }
+  ],
+  maxHp: [
+    { title:'Живучесть охотника I', desc:'Максимальное здоровье +25 и лечение на 35.', apply:()=>{ player.maxHp+=25; player.hp=Math.min(player.maxHp, player.hp+35); } },
+    { title:'Живучесть охотника II', desc:'Максимальное здоровье +20 и лечение на 30.', apply:()=>{ player.maxHp+=20; player.hp=Math.min(player.maxHp, player.hp+30); } },
+    { title:'Живучесть охотника III', desc:'Максимальное здоровье +15 и лечение на 25.', apply:()=>{ player.maxHp+=15; player.hp=Math.min(player.maxHp, player.hp+25); } }
+  ],
+  damage: [
+    { title:'Тяжелые патроны I', desc:'Урон всех выстрелов увеличивается на 25%.', apply:()=> player.damageMult*=1.25 },
+    { title:'Тяжелые патроны II', desc:'Урон всех выстрелов дополнительно увеличивается на 15%.', apply:()=> player.damageMult*=1.15 },
+    { title:'Тяжелые патроны III', desc:'Урон всех выстрелов дополнительно увеличивается на 10%.', apply:()=> player.damageMult*=1.10 }
+  ],
+  armor: [
+    { title:'Крепкая куртка I', desc:'Входящий урон снижается на 18%.', apply:()=> player.armor*=.82 },
+    { title:'Крепкая куртка II', desc:'Входящий урон дополнительно снижается на 10%.', apply:()=> player.armor*=.90 },
+    { title:'Крепкая куртка III', desc:'Входящий урон дополнительно снижается на 8%.', apply:()=> player.armor*=.92 }
+  ],
+  heal: [
+    { title:'Полевая аптечка I', desc:'Мгновенно восстанавливает 60 здоровья.', apply:()=> player.hp=Math.min(player.maxHp, player.hp+60) },
+    { title:'Полевая аптечка II', desc:'Мгновенно восстанавливает 75 здоровья.', apply:()=> player.hp=Math.min(player.maxHp, player.hp+75) },
+    { title:'Полевая аптечка III', desc:'Мгновенно восстанавливает 90 здоровья.', apply:()=> player.hp=Math.min(player.maxHp, player.hp+90) }
+  ]
+};
+
+function getAvailableStatUpgrades() {
+  const result = [];
+
+  for(const key in statUpgradeChains) {
+    const level = statUpgradeLevels[key] || 0;
+    const chain = statUpgradeChains[key];
+
+    if(level < chain.length) {
+      const nextUpgrade = chain[level];
+
+      result.push({
+        ...nextUpgrade,
+        id: `${key}_${level + 1}`,
+        category:'stat',
+        level: level + 1,
+        maxLevel: chain.length,
+        apply:()=>{
+          nextUpgrade.apply();
+          statUpgradeLevels[key] = level + 1;
+        }
+      });
+    }
+  }
+
+  return result;
+}
+
+
+function createDefaultWeaponStats() {
+  return {
+    rifle:{ extraBullets:0, sizeMult:1, speedMult:1, pierceBonus:0, damageMult:1, spreadMult:1, lifeMult:1 },
+    shotgun:{ extraBullets:0, sizeMult:1, speedMult:1, pierceBonus:0, damageMult:1, spreadMult:1, lifeMult:1 },
+    double:{ extraBullets:0, sizeMult:1, speedMult:1, pierceBonus:0, damageMult:1, spreadMult:1, lifeMult:1 },
+    acid:{ extraBullets:0, sizeMult:1, speedMult:1, pierceBonus:0, damageMult:1, spreadMult:1, lifeMult:1 }
+  };
+}
+
+function resetGame() {
+  if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+
+  player = { x:W/2, y:H/2, r:18, speed:230, hp:100, maxHp:100, shootCooldown:0, shootDelay:.16, damageFlash:0, damageMult:1, armor:1, weapon:'rifle', weaponStats:createDefaultWeaponStats() };
+
+  bullets=[];
+  enemies=[];
+  particles=[];
+  score=0;
+  nextUpgradeScore=500;
+  bossSpawnedThisCycle=false;
+  bossDefeated=false;
+  selectedWeaponThisLevel=false;
+  weaponUpgradeLevels={rifle:0, shotgun:0, double:0, acid:0};
+  for(const key in statUpgradeLevels) statUpgradeLevels[key]=0;
+  levelCompletePending=false;
+
+  gameOver=false;
+  pausedForUpgrade=false;
+  lastTime=performance.now();
+
+  gameOverEl.style.display='none';
+  levelCompleteEl.style.display='none';
+
+  createSwampDetails();
+
+  // Важно: startLevel(1) вызывает showWeaponSelection().
+  // Поэтому не скрываем upgradeScreen после запуска уровня,
+  // иначе меню выбора оружия перед первым уровнем сразу исчезнет.
+  startLevel(1);
+
+  updateUi();
+  animationFrameId = requestAnimationFrame(loop);
+}
+function createSwampDetails() {
+  swampDetails=[];
+  for(let i=0;i<85;i++) swampDetails.push({ x:Math.random()*W, y:Math.random()*H, r:3+Math.random()*18, type:Math.random()<.55?'bubble':'reed', phase:Math.random()*Math.PI*2 });
+}
+function updateUi() {
+  hpEl.textContent=Math.max(0,Math.ceil(player.hp));
+  maxHpEl.textContent=Math.ceil(player.maxHp);
+  scoreEl.textContent=score;
+  levelEl.textContent=level;
+  waveEl.textContent=wave;
+  wavesInLevelEl.textContent=wavesInLevel;
+  waveEnemiesEl.textContent=`${Math.min(enemiesSpawnedThisWave, enemiesToSpawnThisWave)}/${enemiesToSpawnThisWave}`;
+  weaponEl.textContent=weaponNames[player.weapon];
+  updatePlayerStatsPanel();
+}
+
+function updatePlayerStatsPanel() {
+  if(!playerStatsContent || !player) return;
+  playerStatsContent.innerHTML = `
+    <div>Позиция X: ${player.x.toFixed(1)}</div>
+    <div>Позиция Y: ${player.y.toFixed(1)}</div>
+    <div>Радиус: ${player.r}</div>
+    <div>Здоровье: ${Math.max(0, player.hp).toFixed(1)}</div>
+    <div>Макс. здоровье: ${player.maxHp.toFixed(1)}</div>
+    <div>Скорость: ${player.speed.toFixed(1)}</div>
+    <div>Оружие: ${weaponNames[player.weapon]}</div>
+    <div>Задержка выстрела: ${player.shootDelay.toFixed(3)} сек.</div>
+    <div>Кулдаун выстрела: ${Math.max(0, player.shootCooldown).toFixed(3)} сек.</div>
+    <div>Множитель урона: x${player.damageMult.toFixed(2)}</div>
+    <div>Множитель входящего урона: x${player.armor.toFixed(2)}</div>
+    <div>Мигание урона: ${player.damageFlash.toFixed(3)}</div>
+    <div>Уровень: ${level}</div>
+    <div>Волна уровня: ${wave}/${wavesInLevel}</div>
+    <div>Враги волны: ${Math.min(enemiesSpawnedThisWave, enemiesToSpawnThisWave)}/${enemiesToSpawnThisWave}</div>
+    <div>Интервал спавна: ${spawnDelay.toFixed(2)} сек.</div>
+    <div>Следующий апгрейд: ${nextUpgradeScore} очков</div>
+    <div>Доступно апгрейдов оружия: ${getAvailableUpgrades().length}</div>
+    <div>Босс побежден: ${bossDefeated ? 'да' : 'нет'}</div>
+  `;
+}
+function loop(now) { const dt=Math.min((now-lastTime)/1000,.033); lastTime=now; update(dt); draw(); if(!gameOver) animationFrameId=requestAnimationFrame(loop); else animationFrameId=null; }
+function update(dt) {
+  if(gameOver || pausedForUpgrade) return;
+  if(!Number.isFinite(player.x)||!Number.isFinite(player.y)) { player.x=W/2; player.y=H/2; }
+  updatePlayer(dt); updateBullets(dt); updateEnemies(dt); updateParticles(dt); spawnEnemies(dt); checkUpgrade(); updateUi();
+}
+function updatePlayer(dt) {
+  let dx=0,dy=0;
+  if(keys.has('w')||keys.has('keyw') || keys.has('ц') || keys.has('arrowup') || keyCodes.has('keyw') || keyCodes.has('arrowup')) dy--;
+  if(keys.has('s')||keys.has('keys') || keys.has('ы') || keys.has('arrowdown') || keyCodes.has('keys') || keyCodes.has('arrowdown')) dy++;
+  if(keys.has('a')||keys.has('keya') || keys.has('ф') || keys.has('arrowleft') || keyCodes.has('keya') || keyCodes.has('arrowleft')) dx--;
+  if(keys.has('d')||keys.has('keyd') || keys.has('в') || keys.has('arrowright') || keyCodes.has('keyd') || keyCodes.has('arrowright')) dx++;
+  const len=Math.hypot(dx,dy)||1; player.x+=dx/len*player.speed*dt; player.y+=dy/len*player.speed*dt; player.x=clamp(player.x,player.r,W-player.r); player.y=clamp(player.y,player.r,H-player.r);
+  player.shootCooldown-=dt; player.damageFlash=Math.max(0,player.damageFlash-dt); if(mouse.down && player.shootCooldown<=0) shoot();
+}
+function shoot() {
+  const a=Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  const stats = player.weaponStats[player.weapon];
+
+  if(player.weapon==='shotgun') {
+    const pelletCount = 5 + stats.extraBullets;
+    const spread = .16 * stats.spreadMult;
+    const center = (pelletCount - 1) / 2;
+    for(let i=0;i<pelletCount;i++) fireBullet(a+(i-center)*spread,500*stats.speedMult,23*stats.damageMult,5*stats.sizeMult,.65*stats.lifeMult,1+stats.pierceBonus);
+  }
+  else if(player.weapon==='double') {
+    const spread = .045 * stats.spreadMult;
+    fireBullet(a-spread,590*stats.speedMult,44*stats.damageMult,6*stats.sizeMult,1*stats.lifeMult,1+stats.pierceBonus);
+    fireBullet(a+spread,590*stats.speedMult,44*stats.damageMult,6*stats.sizeMult,1*stats.lifeMult,1+stats.pierceBonus);
+    if(stats.extraBullets>0) fireBullet(a,590*stats.speedMult,38*stats.damageMult,6*stats.sizeMult,1*stats.lifeMult,1+stats.pierceBonus);
+  }
+  else if(player.weapon==='acid') {
+    fireBullet(a,410*stats.speedMult,29*stats.damageMult,8*stats.sizeMult,1.45*stats.lifeMult,3+stats.pierceBonus,'#a7ff4f');
+  }
+  else {
+    const bulletCount = 1 + stats.extraBullets;
+    const spread = .07 * stats.spreadMult;
+    const center = (bulletCount - 1) / 2;
+    for(let i=0;i<bulletCount;i++) fireBullet(a+(i-center)*spread,560*stats.speedMult,34*stats.damageMult,5*stats.sizeMult,1.1*stats.lifeMult,1+stats.pierceBonus);
+  }
+
+  player.shootCooldown=player.shootDelay;
+  makeParticles(player.x+Math.cos(a)*24, player.y+Math.sin(a)*24, '#f7e58a', 4);
+}
+function fireBullet(a,speed,damage,r,life,pierce=1,color='#f8e47f') { if(bullets.length>220) bullets.splice(0,bullets.length-220); bullets.push({ x:player.x+Math.cos(a)*24, y:player.y+Math.sin(a)*24, vx:Math.cos(a)*speed, vy:Math.sin(a)*speed, r, life, damage:damage*player.damageMult, pierce, color }); }
+function updateBullets(dt) { for(let i=bullets.length-1;i>=0;i--) { const b=bullets[i]; b.x+=b.vx*dt; b.y+=b.vy*dt; b.life-=dt; if(b.life<=0||b.x<-40||b.x>W+40||b.y<-40||b.y>H+40) bullets.splice(i,1); } }
+function spawnEnemies(dt) {
+  // В каждом уровне есть конечное количество волн.
+  // В каждой волне есть конечное количество врагов, которое постепенно растет.
+  if(enemiesSpawnedThisWave >= enemiesToSpawnThisWave && enemies.length === 0) {
+    goToNextWaveOrLevel();
+    return;
+  }
+
+  const enemyLimit = Math.min(95, 16 + level * 4 + wave * 3);
+  if(enemies.length >= enemyLimit) return;
+  if(enemiesSpawnedThisWave >= enemiesToSpawnThisWave) return;
+
+  spawnTimer -= dt;
+
+  if(level === 1 && wave === 5 && !bossSpawnedThisCycle && !bossDefeated) {
+    bossSpawnedThisCycle = true;
+    spawnBoss();
+    enemiesSpawnedThisWave++;
+    return;
+  }
+
+  if(spawnTimer <= 0) {
+    spawnTimer = spawnDelay;
+    enemiesSpawnedThisWave++;
+    const roll = Math.random();
+    if(wave >= 3 && roll < .16) spawnCheremsha();
+    else if(wave >= 2 && roll < .42) spawnBeaver('red');
+    else spawnBeaver(Math.random() < Math.min(.10 + level * .03 + wave * .015, .38) ? 'big' : 'normal');
+  }
+}
+function getSpawnPoint() { const side=Math.floor(Math.random()*4); if(side===0)return{x:-50,y:Math.random()*H}; if(side===1)return{x:W+50,y:Math.random()*H}; if(side===2)return{x:Math.random()*W,y:-50}; return{x:Math.random()*W,y:H+50}; }
+function spawnBeaver(type) { const p=getSpawnPoint(); const difficulty = wave + (level - 1) * 5; const st={ normal:{r:21,speed:78+difficulty*4,hp:70+difficulty*7,damage:11,score:25}, red:{r:19,speed:128+difficulty*6,hp:58+difficulty*5,damage:7,score:30}, big:{r:28,speed:55+difficulty*3,hp:115+difficulty*10,damage:18,score:45} }[type]; enemies.push({...p,...st,maxHp:st.hp,attackCooldown:0,type,wobble:Math.random()*Math.PI*2}); }
+function spawnCheremsha() { const p=getSpawnPoint(), difficulty = wave + (level - 1) * 5, hp=90+difficulty*8; enemies.push({...p,r:30,speed:62+difficulty*3,hp,maxHp:hp,damage:13,score:38,attackCooldown:0,type:'cheremsha',wobble:Math.random()*Math.PI*2,poisonTimer:0}); }
+function spawnBoss() { const p=getSpawnPoint(), hp=1100; enemies.push({...p,r:58,speed:46,hp,maxHp:hp,damage:30,score:300,attackCooldown:0,type:'boss',wobble:Math.random()*Math.PI*2}); }
+function updateEnemies(dt) {
+  for(let i=enemies.length-1;i>=0;i--) {
+    const e=enemies[i], a=Math.atan2(player.y-e.y, player.x-e.x); e.wobble+=dt*7; e.x+=Math.cos(a)*e.speed*dt+Math.cos(e.wobble)*8*dt; e.y+=Math.sin(a)*e.speed*dt+Math.sin(e.wobble*1.2)*8*dt; e.attackCooldown-=dt;
+    if(e.type==='cheremsha') { e.poisonTimer-=dt; if(e.poisonTimer<=0 && Math.hypot(player.x-e.x,player.y-e.y)<185) { e.poisonTimer=1.4; const pa=Math.atan2(player.y-e.y,player.x-e.x); if(bullets.length>220) bullets.splice(0,bullets.length-220); bullets.push({x:e.x,y:e.y,vx:Math.cos(pa)*240,vy:Math.sin(pa)*240,r:7,life:1.2,damage:0,pierce:1,color:'#87ff6f',hostile:true,hostileDamage:8}); } }
+    const dp=Math.hypot(player.x-e.x, player.y-e.y); if(dp<player.r+e.r) { const px=(player.x-e.x)/(dp||1), py=(player.y-e.y)/(dp||1); player.x=clamp(player.x+px*40*dt,player.r,W-player.r); player.y=clamp(player.y+py*40*dt,player.r,H-player.r); if(e.attackCooldown<=0) { damagePlayer(e.damage); e.attackCooldown=.72; } }
+    for(let j=bullets.length-1;j>=0;j--) { const b=bullets[j]; if(b.hostile) continue; const d=Math.hypot(b.x-e.x,b.y-e.y); if(d<b.r+e.r) { e.hp-=b.damage; b.pierce--; if(b.pierce<=0) bullets.splice(j,1); makeParticles(b.x,b.y,b.color==='#a7ff4f'?'#a7ff4f':'#9cff75',7); if(e.hp<=0) { if(e.type==='boss') bossDefeated=true; score+=e.score; makeParticles(e.x,e.y,e.type==='red'?'#d0443f':'#5e8f36',e.type==='boss'?36:16); enemies.splice(i,1); } break; } }
+  }
+  for(let i=bullets.length-1;i>=0;i--) { const b=bullets[i]; if(!b.hostile) continue; if(Math.hypot(b.x-player.x,b.y-player.y)<b.r+player.r) { damagePlayer(b.hostileDamage); makeParticles(player.x,player.y,'#87ff6f',8); bullets.splice(i,1); } }
+}
+function damagePlayer(amount) { player.hp-=amount*player.armor; player.damageFlash=.18; makeParticles(player.x,player.y,'#c84238',9); if(player.hp<=0) endGame(); }
+function getAvailableUpgrades() {
+  if(!selectedWeaponThisLevel) return [];
+
+  const result = [];
+
+  // Следующий апгрейд выбранного оружия.
+  const chain = weaponUpgradeChains[player.weapon] || [];
+  const currentLevel = weaponUpgradeLevels[player.weapon] || 0;
+  const nextWeaponUpgrade = chain[currentLevel];
+
+  if(nextWeaponUpgrade) {
+    result.push({
+      ...nextWeaponUpgrade,
+      id: `${player.weapon}_${currentLevel + 1}`,
+      category:'weaponMod',
+      level: currentLevel + 1,
+      maxLevel: chain.length,
+      apply:()=>{
+        nextWeaponUpgrade.apply();
+        weaponUpgradeLevels[player.weapon] = currentLevel + 1;
+      }
+    });
+  }
+
+  // Обычные улучшения характеристик.
+  result.push(...getAvailableStatUpgrades());
+
+  return result;
+}
+
+function checkUpgrade() {
+  if(score>=nextUpgradeScore) {
+    nextUpgradeScore+=500;
+    if(getAvailableUpgrades().length===0) return;
+    pausedForUpgrade=true;
+    showUpgradeChoices('upgrade');
+  }
+}
+
+function showWeaponSelection() {
+  pausedForUpgrade = true;
+  upgradeCards.innerHTML='';
+  upgradeScreen.querySelector('h1').textContent = `Выбери оружие для уровня ${level}`;
+  upgradeScreen.querySelector('p').textContent = 'Оружие выбирается один раз в начале уровня. Потом будут предлагаться улучшения к нему.';
+
+  for(const up of weaponChoices) {
+    const card=document.createElement('div');
+    card.className='upgradeCard weapon';
+    card.innerHTML=`<div class="upgradeBadge">Оружие уровня</div><h2>${up.title}</h2><p>${up.desc}</p>`;
+    card.onclick=()=>{
+      up.apply();
+      selectedWeaponThisLevel = true;
+      pausedForUpgrade=false;
+      upgradeScreen.style.display='none';
+      lastTime=performance.now();
+      updateUi();
+    };
+    upgradeCards.appendChild(card);
+  }
+
+  upgradeScreen.style.display='flex';
+}
+
+function showUpgradeChoices(mode='upgrade') {
+  upgradeCards.innerHTML='';
+  upgradeScreen.querySelector('h1').textContent = 'Выбери прокачку';
+  upgradeScreen.querySelector('p').textContent = `Текущее оружие: ${weaponNames[player.weapon]}. Можно усилить оружие или характеристики охотника.`;
+
+  const allUpgrades = getAvailableUpgrades();
+
+  if(allUpgrades.length === 0) {
+    pausedForUpgrade=false;
+    upgradeScreen.style.display='none';
+    return;
+  }
+
+  // В выбор попадают и оружейные улучшения, и обычные характеристики.
+  // Сначала перемешиваем пул, затем показываем до 3 карточек.
+  const choices = allUpgrades.sort(()=>Math.random()-.5).slice(0,3);
+
+  for(const up of choices) {
+    const card=document.createElement('div');
+    card.className=`upgradeCard ${up.category}`;
+
+    const badgeText = up.category === 'weaponMod'
+      ? `Улучшение оружия · ${up.level}/${up.maxLevel}`
+      : `Характеристика · ${up.level}/${up.maxLevel}`;
+
+    card.innerHTML=`<div class="upgradeBadge">${badgeText}</div><h2>${up.title}</h2><p>${up.desc}</p>`;
+
+    card.onclick=()=>{
+      up.apply();
+      pausedForUpgrade=false;
+      upgradeScreen.style.display='none';
+      lastTime=performance.now();
+      updateUi();
+    };
+
+    upgradeCards.appendChild(card);
+  }
+
+  upgradeScreen.style.display='flex';
+}
+function updateParticles(dt) { for(let i=particles.length-1;i>=0;i--) { const p=particles[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt; p.r*=.985; if(p.life<=0||p.x<-30||p.x>W+30||p.y<-30||p.y>H+30) particles.splice(i,1); } }
+function makeParticles(x,y,color,count) { if(particles.length>260) particles.splice(0,particles.length-260); for(let i=0;i<count;i++) { const a=Math.random()*Math.PI*2, s=40+Math.random()*120; particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:2+Math.random()*4,life:.28+Math.random()*.35,color}); } }
+function endGame() { gameOver=true; finalScoreEl.textContent=score; gameOverEl.style.display='flex'; }
+function draw() { if(!player||!Number.isFinite(player.x)||!Number.isFinite(player.y)) return; drawSwamp(); drawBullets(); drawEnemies(); drawPlayer(); drawParticles(); if(pausedForUpgrade) { ctx.fillStyle='rgba(0,0,0,.25)'; ctx.fillRect(0,0,W,H); } if(player.damageFlash>0) { ctx.fillStyle=`rgba(170,20,20,${player.damageFlash*1.8})`; ctx.fillRect(0,0,W,H); } }
+function drawSwamp() { ctx.fillStyle='#17351d'; ctx.fillRect(0,0,W,H); const g=ctx.createRadialGradient(W/2,H/2,80,W/2,H/2,620); g.addColorStop(0,'#214c29'); g.addColorStop(.55,'#19381f'); g.addColorStop(1,'#0f2013'); ctx.fillStyle=g; ctx.fillRect(0,0,W,H); for(const d of swampDetails) { if(d.type==='bubble') { ctx.beginPath(); ctx.fillStyle='rgba(90,128,72,.25)'; ctx.arc(d.x,d.y,d.r,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.strokeStyle='rgba(185,220,150,.18)'; ctx.arc(d.x-d.r*.25,d.y-d.r*.25,d.r*.38,0,Math.PI*2); ctx.stroke(); } else { ctx.strokeStyle='rgba(78,106,46,.72)'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(d.x,d.y+d.r); ctx.lineTo(d.x+Math.sin(d.phase)*8,d.y-d.r); ctx.stroke(); } } }
+function drawPlayer() { const a=Math.atan2(mouse.y-player.y,mouse.x-player.x); ctx.save(); ctx.translate(player.x,player.y); ctx.rotate(a); ctx.fillStyle='#d7c58a'; ctx.beginPath(); ctx.arc(0,0,player.r,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#5d4b2f'; ctx.fillRect(6,-5,28,10); ctx.fillStyle='#2d2b22'; ctx.beginPath(); ctx.arc(7,-6,3,0,Math.PI*2); ctx.arc(7,6,3,0,Math.PI*2); ctx.fill(); ctx.restore(); drawHealthBar(player.x,player.y-32,44,6,player.hp/player.maxHp,'#b7e364'); }
+function drawEnemies() { for(const e of enemies) { if(e.type==='cheremsha') drawCheremsha(e); else drawBeaver(e); drawHealthBar(e.x,e.y-e.r-12,e.r*1.7,5,e.hp/e.maxHp,e.type==='red'?'#ff6d62':'#9cff75'); } }
+function drawBeaver(e) { const a=Math.atan2(player.y-e.y,player.x-e.x); ctx.save(); ctx.translate(e.x,e.y); if(e.type==='boss') { ctx.fillStyle='rgba(255, 210, 64, .20)'; ctx.strokeStyle='rgba(255, 210, 64, .95)'; ctx.lineWidth=5; ctx.beginPath(); ctx.arc(0,0,e.r*1.75,0,Math.PI*2); ctx.fill(); ctx.stroke(); } ctx.rotate(a); let body=e.type==='big'?'#4a3a31':e.type==='red'?'#9e2d2b':e.type==='boss'?'#38251f':'#5a4536'; ctx.fillStyle=body; ctx.beginPath(); ctx.ellipse(0,0,e.r*1.2,e.r*.86,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle=e.type==='red'?'#bf4b3d':'#6d543e'; ctx.beginPath(); ctx.arc(e.r*.42,-e.r*.52,e.r*.33,0,Math.PI*2); ctx.arc(e.r*.42,e.r*.52,e.r*.33,0,Math.PI*2); ctx.fill(); ctx.fillStyle=e.type==='boss'?'#ffec52':'#9cff75'; ctx.beginPath(); ctx.arc(e.r*.42,-e.r*.22,Math.max(3,e.r*.12),0,Math.PI*2); ctx.arc(e.r*.42,e.r*.22,Math.max(3,e.r*.12),0,Math.PI*2); ctx.fill(); ctx.fillStyle='#d8d0b3'; ctx.fillRect(e.r*.86,-7,e.type==='boss'?13:7,6); ctx.fillRect(e.r*.86,1,e.type==='boss'?13:7,6); ctx.fillStyle=e.type==='boss'?'#1b1f10':'#263019'; ctx.beginPath(); ctx.moveTo(-e.r*1.15,0); ctx.lineTo(-e.r*1.85,-e.r*.43); ctx.lineTo(-e.r*1.85,e.r*.43); ctx.closePath(); ctx.fill(); ctx.restore(); }
+function drawCheremsha(e) { ctx.save(); ctx.translate(e.x,e.y); ctx.rotate(Math.sin(e.wobble)*.08); const size=e.r*3.0; if(cheremshaImgReady && cheremshaImg.naturalWidth>0) ctx.drawImage(cheremshaImg,-size/2,-size/2,size,size); else { ctx.fillStyle='#87ff6f'; ctx.beginPath(); ctx.arc(0,0,e.r,0,Math.PI*2); ctx.fill(); } ctx.restore(); }
+function drawBullets() { for(const b of bullets) { ctx.fillStyle=b.color; ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); ctx.strokeStyle=b.hostile?'rgba(135,255,111,.4)':'rgba(255,244,170,.45)'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*.025,b.y-b.vy*.025); ctx.stroke(); } }
+function drawParticles() { for(const p of particles) { ctx.globalAlpha=Math.max(0,p.life*2.2); ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; } }
+function drawHealthBar(x,y,w,h,ratio,color) { ratio=clamp(ratio,0,1); ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(x-w/2,y,w,h); ctx.fillStyle=color; ctx.fillRect(x-w/2,y,w*ratio,h); }
+function clamp(v,min,max) { return Math.max(min,Math.min(max,v)); }
+window.addEventListener('keydown',e=>{
+  const key = e.key.toLowerCase();
+  const code = e.code.toLowerCase();
+  keys.add(key);
+  keyCodes.add(code);
+  if(['arrowup','arrowdown','arrowleft','arrowright','space'].includes(code)) e.preventDefault();
+  if(key==='r' || key==='к' || code==='keyr') resetGame();
+});
+window.addEventListener('keyup',e=>{
+  keys.delete(e.key.toLowerCase());
+  keyCodes.delete(e.code.toLowerCase());
+});
+canvas.addEventListener('mousemove',e=>{ const r=canvas.getBoundingClientRect(); mouse.x=(e.clientX-r.left)*(canvas.width/r.width); mouse.y=(e.clientY-r.top)*(canvas.height/r.height); });
+canvas.addEventListener('mousedown',()=>{ if(!pausedForUpgrade) mouse.down=true; });
+window.addEventListener('mouseup',()=>mouse.down=false);
+restartBtn.addEventListener('click',resetGame);
+nextLevelBtn.addEventListener('click',beginNextLevel);
+resetGame();
+</script>
+</body>
+</html>
